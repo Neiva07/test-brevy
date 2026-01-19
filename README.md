@@ -26,11 +26,10 @@ pnpm demo
 
 ### Environment Variables
 
-Create a `.env` file:
+Copy `.env.example` to `.env` and fill in your values:
 
-```
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/brevy
-ANTHROPIC_API_KEY=your_api_key_here
+```bash
+cp .env.example .env
 ```
 
 ### Available Scripts
@@ -52,6 +51,47 @@ ANTHROPIC_API_KEY=your_api_key_here
 | `GET` | `/api/issues` | List issues (filter by `?status=` or `?type=`) |
 | `GET` | `/api/issues/:id` | Get issue with full context |
 | `POST` | `/api/issues/:id/review` | Submit human review decision |
+
+## Testing
+
+### Strategy
+
+The tests are **black-box integration tests** that only interact via the API. No internal imports, no direct database calls, no mocking internal functions. This ensures:
+
+- Tests verify actual system behavior end-to-end
+- Tests are resilient to internal refactoring
+- Tests catch integration issues between components
+
+### Running Tests
+
+Tests require the full system running:
+
+```bash
+# Terminal 1: Start database
+pnpm db:up
+
+# Terminal 2: Run migrations and seed
+pnpm db:push
+pnpm db:seed
+
+# Terminal 3: Start server + worker
+pnpm dev:all
+
+# Terminal 4: Run tests
+pnpm test
+```
+
+### Test Coverage
+
+| Area | What's Tested |
+|------|---------------|
+| **POST /api/issues** | Creates issue, returns pending, idempotency with same ID |
+| **GET /api/issues** | List all, filter by status, filter by type |
+| **GET /api/issues/:id** | Returns full context, 404 for missing |
+| **Processing Flow** | Issue reaches terminal state, decision recorded |
+| **Human Review** | Approve awaiting_review, decide on escalated, reject non-reviewable |
+| **Idempotency** | Resubmitting terminal issue doesn't reprocess |
+| **Validation** | Rejects invalid type, rejects missing fields |
 
 ---
 

@@ -23,8 +23,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { type, transactionId, customerId, amountCents, metadata } = parsed.data;
-    const id = generateIssueId();
+    const { id: providedId, type, transactionId, customerId, amountCents, metadata } = parsed.data;
+    const id = providedId || generateIssueId();
+
+    if (providedId) {
+      const existing = await db.query.issues.findFirst({
+        where: eq(issues.id, providedId),
+      });
+      if (existing) {
+        const terminalStates = ["resolved", "awaiting_review", "escalated"];
+        if (terminalStates.includes(existing.status)) {
+          return Response.json({ issue: existing, jobId: null }, { status: 200 });
+        }
+
+        if (existing.status === "processing") {
+          await db
+            .update(issues)
+            .set({ status: "pending", updatedAt: new Date() })
+            .where(eq(issues.id, providedId));
+          await db.insert(statusHistory).values({
+            issueId: providedId,
+            fromStatus: "processing",
+            toStatus: "pending",
+            changedBy: "system",
+          });
+        }
+
+        const boss = await getQueueClient();
+        const jobId = await boss.send(
+          QUEUES.PROCESS_ISSUE,
+          { issueId: providedId },
+          { ...DEFAULT_JOB_OPTIONS, singletonKey: providedId }
+        );
+
+        const updated = await db.query.issues.findFirst({
+          where: eq(issues.id, providedId),
+        });
+        return Response.json({ issue: updated, jobId }, { status: 200 });
+      }
+    }
+
     const now = new Date();
 
     const [issue] = await db
@@ -50,13 +88,13 @@ export async function POST(request: NextRequest) {
     });
 
     const boss = await getQueueClient();
-    await boss.send(
+    const jobId = await boss.send(
       QUEUES.PROCESS_ISSUE,
       { issueId: id },
       { ...DEFAULT_JOB_OPTIONS, singletonKey: id }
     );
 
-    return Response.json(issue, { status: 201 });
+    return Response.json({ issue, jobId }, { status: 201 });
   } catch (error) {
     console.error("Error creating issue:", error);
     return Response.json(

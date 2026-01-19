@@ -56,6 +56,7 @@ function transformIssue(issue: PaymentIssue) {
   }
 
   return {
+    id: issue.id,
     type: issue.type,
     transactionId: issue.transaction_id,
     customerId: issue.customer_id,

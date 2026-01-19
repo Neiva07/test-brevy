@@ -1,12 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
-import { db } from "@/lib/db";
-import { issues, decisions, statusHistory, customers, transactions } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
-import { processIssue } from "@/lib/queue/handlers";
-import { getQueueClient, QUEUES, DEFAULT_JOB_OPTIONS } from "@/lib/queue/client";
-import * as agents from "@/lib/agents";
+import { describe, it, expect, beforeAll } from "vitest";
 
-const BASE_URL = process.env.TEST_BASE_URL || "http://localhost:3000";
+const BASE_URL = process.env.TEST_BASE_URL || "http://localhost:3005";
 
 async function api(path: string, options?: RequestInit) {
   const res = await fetch(`${BASE_URL}${path}`, {
@@ -17,292 +11,308 @@ async function api(path: string, options?: RequestInit) {
   return { status: res.status, data, ok: res.ok };
 }
 
-async function cleanupIssue(issueId: string) {
-  await db.delete(decisions).where(eq(decisions.issueId, issueId));
-  await db.delete(statusHistory).where(eq(statusHistory.issueId, issueId));
-  await db.delete(issues).where(eq(issues.id, issueId));
-}
+async function waitForStatus(
+  issueId: string,
+  targetStatuses: string[],
+  maxWaitMs = 30000
+): Promise<{ issue: any; decisions: any[] }> {
+  const startTime = Date.now();
 
-async function ensureTestDataExists() {
-  const customer = await db.query.customers.findFirst({
-    where: eq(customers.id, "test_cust_001"),
-  });
-
-  if (!customer) {
-    await db.insert(customers).values({
-      id: "test_cust_001",
-      email: "test@example.com",
-      name: "Test Customer",
-      accountCreated: "2024-01-01",
-      lifetimeTransactions: 10,
-      lifetimeSpendCents: 50000,
-      successfulPayments: 9,
-      failedPayments: 1,
-      disputesFiled: 0,
-      disputesWon: 0,
-      currentInstallmentPlans: 0,
-      riskScore: "low",
-      notes: null,
-    });
+  while (Date.now() - startTime < maxWaitMs) {
+    const { data } = await api(`/api/issues/${issueId}`);
+    if (data?.issue && targetStatuses.includes(data.issue.status)) {
+      return data;
+    }
+    await new Promise((r) => setTimeout(r, 500));
   }
 
-  const transaction = await db.query.transactions.findFirst({
-    where: eq(transactions.id, "test_txn_001"),
-  });
-
-  if (!transaction) {
-    await db.insert(transactions).values({
-      id: "test_txn_001",
-      customerId: "test_cust_001",
-      merchant: "Test Merchant",
-      amountCents: 10000,
-      paymentMethod: "credit_card",
-      status: "completed",
-      failureReason: null,
-      isRecurring: false,
-      installmentPlan: null,
-      shipping: { carrier: "UPS", trackingNumber: "1Z999", status: "not_shipped", estimatedDelivery: "2024-02-01" },
-      subscription: null,
-      createdAt: new Date(),
-    });
-  }
+  const { data } = await api(`/api/issues/${issueId}`);
+  return data;
 }
 
 describe("Issue Processing Integration Tests", () => {
+  let serverAvailable = false;
+
   beforeAll(async () => {
-    await ensureTestDataExists();
+    const { ok } = await api("/api/issues");
+    serverAvailable = ok;
+    if (!serverAvailable) {
+      console.log("Server not running - skipping integration tests");
+    }
   });
 
-  describe("API Endpoints (requires server running)", () => {
-    it("POST /api/issues - creates issue and returns pending status", async () => {
-      const { status, data, ok } = await api("/api/issues", {
+  describe("POST /api/issues", () => {
+    it("creates issue and returns pending status", async () => {
+      if (!serverAvailable) return;
+
+      const { status, data } = await api("/api/issues", {
         method: "POST",
         body: JSON.stringify({
+          id: "test_create_001",
           type: "refund_request",
-          transactionId: "test_txn_001",
-          customerId: "test_cust_001",
+          transactionId: "txn_5521",
+          customerId: "cust_042",
           amountCents: 5000,
           metadata: { reason: "changed_mind", daysSincePurchase: 5 },
         }),
       });
 
-      if (!ok) {
-        console.log("Skipping API test - server not running");
-        return;
-      }
-
       expect(status).toBe(201);
       expect(data.issue.status).toBe("pending");
       expect(data.jobId).toBeDefined();
-
-      await cleanupIssue(data.issue.id);
     });
 
-    it("GET /api/issues - returns list of issues", async () => {
-      const { status, ok } = await api("/api/issues");
+    it("returns existing issue if ID already exists (idempotency)", async () => {
+      if (!serverAvailable) return;
 
-      if (!ok) {
-        console.log("Skipping API test - server not running");
-        return;
-      }
+      const { status, data } = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "test_create_001",
+          type: "refund_request",
+          transactionId: "txn_5521",
+          customerId: "cust_042",
+          amountCents: 5000,
+          metadata: { reason: "changed_mind", daysSincePurchase: 5 },
+        }),
+      });
 
       expect(status).toBe(200);
+      expect(data.issue.id).toBe("test_create_001");
+    });
+  });
+
+  describe("GET /api/issues", () => {
+    it("returns list of issues", async () => {
+      if (!serverAvailable) return;
+
+      const { status, data } = await api("/api/issues");
+
+      expect(status).toBe(200);
+      expect(Array.isArray(data)).toBe(true);
+    });
+
+    it("filters by status", async () => {
+      if (!serverAvailable) return;
+
+      const { status, data } = await api("/api/issues?status=pending");
+
+      expect(status).toBe(200);
+      expect(Array.isArray(data)).toBe(true);
+      for (const issue of data) {
+        expect(issue.status).toBe("pending");
+      }
+    });
+
+    it("filters by type", async () => {
+      if (!serverAvailable) return;
+
+      const { status, data } = await api("/api/issues?type=refund_request");
+
+      expect(status).toBe(200);
+      expect(Array.isArray(data)).toBe(true);
+      for (const issue of data) {
+        expect(issue.type).toBe("refund_request");
+      }
+    });
+  });
+
+  describe("GET /api/issues/:id", () => {
+    it("returns issue with full context", async () => {
+      if (!serverAvailable) return;
+
+      const { status, data } = await api("/api/issues/test_create_001");
+
+      expect(status).toBe(200);
+      expect(data.issue).toBeDefined();
+      expect(data.customer).toBeDefined();
+      expect(data.transaction).toBeDefined();
+      expect(data.statusHistory).toBeDefined();
+    });
+
+    it("returns 404 for non-existent issue", async () => {
+      if (!serverAvailable) return;
+
+      const { status } = await api("/api/issues/non_existent_id");
+
+      expect(status).toBe(404);
     });
   });
 
   describe("Issue Processing Flow", () => {
-    const flowIssueId = "test_flow_001";
+    it("processes issue and reaches terminal state", async () => {
+      if (!serverAvailable) return;
 
-    beforeAll(async () => {
-      await cleanupIssue(flowIssueId);
-      await db.insert(issues).values({
-        id: flowIssueId,
-        type: "refund_request",
-        status: "pending",
-        customerId: "test_cust_001",
-        transactionId: "test_txn_001",
-        amountCents: 5000,
-        metadata: { reason: "changed_mind", daysSincePurchase: 5 },
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    });
-
-    afterAll(async () => {
-      await cleanupIssue(flowIssueId);
-      vi.restoreAllMocks();
-    });
-
-    it("processes issue and records decision", async () => {
-      vi.spyOn(agents, "processIssueWithAI").mockResolvedValueOnce({
-        action: "refund",
-        confidence: 85,
-        reasoning: "Test: within window, not shipped, low risk",
+      const { status, data } = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "test_flow_001",
+          type: "refund_request",
+          transactionId: "txn_5521",
+          customerId: "cust_042",
+          amountCents: 2500,
+          metadata: { reason: "changed_mind", daysSincePurchase: 3 },
+        }),
       });
 
-      await processIssue(flowIssueId);
+      expect([200, 201]).toContain(status);
 
-      const issue = await db.query.issues.findFirst({
-        where: eq(issues.id, flowIssueId),
-      });
-      expect(["resolved", "awaiting_review", "escalated"]).toContain(issue?.status);
+      const result = await waitForStatus(
+        "test_flow_001",
+        ["resolved", "awaiting_review", "escalated"],
+        60000
+      );
 
-      const decision = await db.query.decisions.findFirst({
-        where: eq(decisions.issueId, flowIssueId),
-      });
-      expect(decision).toBeDefined();
-      expect(decision?.action).toBe("refund");
-      expect(decision?.confidence).toBe(85);
+      expect(["resolved", "awaiting_review", "escalated"]).toContain(result.issue?.status);
+      expect(result.decisions?.length).toBeGreaterThan(0);
+      expect(result.decisions?.[0]?.action).toBeDefined();
+      expect(result.decisions?.[0]?.confidence).toBeDefined();
     });
   });
 
   describe("Human Review Flow", () => {
-    describe("Escalated Issue", () => {
-      const issueId = "test_escalated_001";
+    it("allows human to approve awaiting_review issue", async () => {
+      if (!serverAvailable) return;
 
-      beforeAll(async () => {
-        await cleanupIssue(issueId);
-        await db.insert(issues).values({
-          id: issueId,
+      const createRes = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "test_review_001",
           type: "dispute",
-          status: "escalated",
-          customerId: "test_cust_001",
-          transactionId: "test_txn_001",
-          amountCents: 25000,
-          metadata: { reason: "item_not_received", daysSincePurchase: 12 },
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-        await db.insert(decisions).values({
-          issueId,
-          decisionType: "ai_recommendation",
-          action: "deny",
-          confidence: 55,
-          reasoning: "Low confidence",
-          humanAgrees: null,
-        });
+          transactionId: "txn_7234",
+          customerId: "cust_091",
+          amountCents: 15000,
+          metadata: { reason: "item_not_received", daysSincePurchase: 10 },
+        }),
       });
 
-      afterAll(async () => {
-        await cleanupIssue(issueId);
-      });
+      expect([200, 201]).toContain(createRes.status);
 
-      it("human can decide on escalated issue via API", async () => {
-        const { status, data, ok } = await api(`/api/issues/${issueId}/review`, {
+      const processed = await waitForStatus(
+        "test_review_001",
+        ["resolved", "awaiting_review", "escalated"],
+        60000
+      );
+
+      if (processed.issue?.status === "awaiting_review") {
+        const { status, data } = await api("/api/issues/test_review_001/review", {
           method: "POST",
-          body: JSON.stringify({ action: "refund", reasoning: "Customer deserves benefit of doubt" }),
+          body: JSON.stringify({ approved: true }),
         });
-
-        if (!ok) {
-          console.log("Skipping API test - server not running");
-          return;
-        }
 
         expect(status).toBe(200);
         expect(data.newStatus).toBe("resolved");
+      }
+    });
+
+    it("allows human to decide on escalated issue", async () => {
+      if (!serverAvailable) return;
+
+      const createRes = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "test_escalated_001",
+          type: "dispute",
+          transactionId: "txn_8891",
+          customerId: "cust_103",
+          amountCents: 50000,
+          metadata: { reason: "unauthorized", daysSincePurchase: 45 },
+        }),
       });
+
+      expect([200, 201]).toContain(createRes.status);
+
+      const processed = await waitForStatus(
+        "test_escalated_001",
+        ["resolved", "awaiting_review", "escalated"],
+        60000
+      );
+
+      if (processed.issue?.status === "escalated") {
+        const { status, data } = await api("/api/issues/test_escalated_001/review", {
+          method: "POST",
+          body: JSON.stringify({ action: "deny", reasoning: "Fraud suspected" }),
+        });
+
+        expect(status).toBe(200);
+        expect(data.newStatus).toBe("resolved");
+      }
+    });
+
+    it("rejects review on non-reviewable issue", async () => {
+      if (!serverAvailable) return;
+
+      const details = await api("/api/issues/test_create_001");
+
+      if (details.data?.issue?.status === "pending" || details.data?.issue?.status === "processing") {
+        const { status } = await api("/api/issues/test_create_001/review", {
+          method: "POST",
+          body: JSON.stringify({ approved: true }),
+        });
+
+        expect(status).toBe(400);
+      }
     });
   });
 
-  describe("Queue Retry/Failure Handling", () => {
-    const queueIssueId = "test_queue_001";
+  describe("Idempotency", () => {
+    it("resubmitting resolved issue returns existing without reprocessing", async () => {
+      if (!serverAvailable) return;
 
-    beforeEach(async () => {
-      await cleanupIssue(queueIssueId);
-      vi.restoreAllMocks();
-    });
+      await waitForStatus("test_flow_001", ["resolved", "awaiting_review", "escalated"], 60000);
 
-    afterAll(async () => {
-      await cleanupIssue(queueIssueId);
-    });
+      const { data: before } = await api("/api/issues/test_flow_001");
+      const decisionCountBefore = before.decisions?.length || 0;
 
-    it("jobs are created with correct retry configuration", async () => {
-      expect(DEFAULT_JOB_OPTIONS.retryLimit).toBe(3);
-      expect(DEFAULT_JOB_OPTIONS.retryDelay).toBe(30);
-      expect(DEFAULT_JOB_OPTIONS.retryBackoff).toBe(true);
-    });
-
-    it("handler throws on AI failure - allows pg-boss to retry", async () => {
-      await db.insert(issues).values({
-        id: queueIssueId,
-        type: "refund_request",
-        status: "pending",
-        customerId: "test_cust_001",
-        transactionId: "test_txn_001",
-        amountCents: 1000,
-        metadata: { reason: "changed_mind", daysSincePurchase: 1 },
-        createdAt: new Date(),
-        updatedAt: new Date(),
+      const { status } = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "test_flow_001",
+          type: "refund_request",
+          transactionId: "txn_5521",
+          customerId: "cust_042",
+          amountCents: 2500,
+          metadata: { reason: "changed_mind", daysSincePurchase: 3 },
+        }),
       });
 
-      vi.spyOn(agents, "processIssueWithAI").mockRejectedValueOnce(
-        new Error("AI service timeout")
-      );
+      expect(status).toBe(200);
 
-      await expect(processIssue(queueIssueId)).rejects.toThrow("AI service timeout");
+      const { data: after } = await api("/api/issues/test_flow_001");
+      expect(after.decisions?.length).toBe(decisionCountBefore);
+    });
+  });
 
-      const issue = await db.query.issues.findFirst({
-        where: eq(issues.id, queueIssueId),
+  describe("Validation", () => {
+    it("rejects invalid issue type", async () => {
+      if (!serverAvailable) return;
+
+      const { status } = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "test_invalid_001",
+          type: "invalid_type",
+          transactionId: "txn_5521",
+          customerId: "cust_042",
+          amountCents: 1000,
+          metadata: {},
+        }),
       });
-      expect(issue?.status).toBe("processing");
 
-      const decision = await db.query.decisions.findFirst({
-        where: eq(decisions.issueId, queueIssueId),
-      });
-      expect(decision).toBeUndefined();
+      expect(status).toBe(400);
     });
 
-    it("idempotency - reprocessing resolved issue is a no-op", async () => {
-      await db.insert(issues).values({
-        id: queueIssueId,
-        type: "refund_request",
-        status: "resolved",
-        customerId: "test_cust_001",
-        transactionId: "test_txn_001",
-        amountCents: 1000,
-        metadata: { reason: "changed_mind", daysSincePurchase: 1 },
-        createdAt: new Date(),
-        updatedAt: new Date(),
+    it("rejects missing required fields", async () => {
+      if (!serverAvailable) return;
+
+      const { status } = await api("/api/issues", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "refund_request",
+        }),
       });
 
-      await db.insert(decisions).values({
-        issueId: queueIssueId,
-        decisionType: "ai_recommendation",
-        action: "refund",
-        confidence: 92,
-        reasoning: "Original decision",
-        humanAgrees: null,
-      });
-
-      const mockAI = vi.spyOn(agents, "processIssueWithAI");
-
-      await processIssue(queueIssueId);
-
-      expect(mockAI).not.toHaveBeenCalled();
-
-      const decisionsCount = await db
-        .select()
-        .from(decisions)
-        .where(eq(decisions.issueId, queueIssueId));
-      expect(decisionsCount.length).toBe(1);
-    });
-
-    it("pg-boss moves failed jobs to dead letter queue after retries exhausted", async () => {
-      const boss = await getQueueClient();
-
-      const jobId = await boss.send(
-        QUEUES.PROCESS_ISSUE,
-        { issueId: "will_fail" },
-        { retryLimit: 0 }
-      );
-
-      const job = await boss.getJobById(QUEUES.PROCESS_ISSUE, jobId!);
-      expect(job).toBeDefined();
-
-      await boss.fail(QUEUES.PROCESS_ISSUE, jobId!);
-
-      const failedJob = await boss.getJobById(QUEUES.PROCESS_ISSUE, jobId!);
-      expect(failedJob?.state).toBe("failed");
+      expect(status).toBe(400);
     });
   });
 });

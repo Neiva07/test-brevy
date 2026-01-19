@@ -21,33 +21,32 @@ const refundRequestMetadataSchema = z.object({
   daysSincePurchase: z.number().int().nonnegative(),
 });
 
+const baseFields = {
+  id: z.string().min(1).optional(),
+  transactionId: z.string().min(1),
+  customerId: z.string().min(1),
+  amountCents: z.number().int().positive(),
+};
+
 export const createIssueSchema = z.discriminatedUnion("type", [
   z.object({
+    ...baseFields,
     type: z.literal("decline"),
-    transactionId: z.string().min(1),
-    customerId: z.string().min(1),
-    amountCents: z.number().int().positive(),
     metadata: declineMetadataSchema,
   }),
   z.object({
+    ...baseFields,
     type: z.literal("missed_installment"),
-    transactionId: z.string().min(1),
-    customerId: z.string().min(1),
-    amountCents: z.number().int().positive(),
     metadata: missedInstallmentMetadataSchema,
   }),
   z.object({
+    ...baseFields,
     type: z.literal("dispute"),
-    transactionId: z.string().min(1),
-    customerId: z.string().min(1),
-    amountCents: z.number().int().positive(),
     metadata: disputeMetadataSchema,
   }),
   z.object({
+    ...baseFields,
     type: z.literal("refund_request"),
-    transactionId: z.string().min(1),
-    customerId: z.string().min(1),
-    amountCents: z.number().int().positive(),
     metadata: refundRequestMetadataSchema,
   }),
 ]);
