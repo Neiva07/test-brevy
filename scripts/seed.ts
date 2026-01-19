@@ -4,7 +4,7 @@ import { Pool } from "pg";
 import * as schema from "../lib/db/schema";
 import customersData from "../data/customers.json";
 import transactionsData from "../data/transactions.json";
-import issuesData from "../data/payment_issues.json";
+// Note: payment_issues.json is NOT seeded - those come via POST /issues API
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -89,71 +89,11 @@ async function seed() {
   await db.insert(schema.transactions).values(transactions);
   console.log(`  Inserted ${transactions.length} transactions`);
 
-  // Seed issues
-  console.log("Seeding issues...");
-  const issues = issuesData.map((i) => {
-    let metadata: schema.IssueMetadata;
-
-    switch (i.type) {
-      case "decline":
-        metadata = {
-          errorCode: i.error_code!,
-          autoRetryCount: i.auto_retry_count,
-          isRecurring: i.is_recurring,
-        };
-        break;
-      case "missed_installment":
-        metadata = {
-          installmentNumber: i.installment_number!,
-          daysOverdue: i.days_overdue!,
-        };
-        break;
-      case "dispute":
-        metadata = {
-          reason: i.reason!,
-          daysSincePurchase: i.days_since_purchase!,
-        };
-        break;
-      case "refund_request":
-        metadata = {
-          reason: i.reason!,
-          daysSincePurchase: i.days_since_purchase!,
-        };
-        break;
-      default:
-        throw new Error(`Unknown issue type: ${i.type}`);
-    }
-
-    // Handle different amount field names per issue type
-    const amount = i.amount ?? i.amount_due ?? 0;
-
-    return {
-      id: i.id,
-      type: i.type,
-      status: "pending" as const,
-      customerId: i.customer_id,
-      transactionId: i.transaction_id,
-      amountCents: dollarsToCents(amount),
-      metadata,
-      createdAt: new Date(i.created_at),
-      updatedAt: new Date(i.created_at),
-    };
-  });
-  await db.insert(schema.issues).values(issues);
-  console.log(`  Inserted ${issues.length} issues`);
-
-  // Create initial status history entries
-  console.log("Creating status history entries...");
-  const statusEntries = issues.map((issue) => ({
-    issueId: issue.id,
-    fromStatus: null,
-    toStatus: "pending",
-    changedBy: "system",
-  }));
-  await db.insert(schema.statusHistory).values(statusEntries);
-  console.log(`  Inserted ${statusEntries.length} status history entries`);
+  // Note: Issues are NOT seeded - they come via POST /issues API
+  // Use data/payment_issues.json to submit issues for processing
 
   console.log("Seeding complete!");
+  console.log("\nTo submit issues, use POST /api/issues with data from data/payment_issues.json");
   await pool.end();
 }
 

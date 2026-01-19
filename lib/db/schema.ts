@@ -121,7 +121,11 @@ export type IssueMetadata =
 export const issues = pgTable("issues", {
   id: text("id").primaryKey(), // "iss_001"
   type: text("type").notNull(), // "decline", "missed_installment", "dispute", "refund_request"
-  status: text("status").notNull().default("pending"), // "pending", "processing", "awaiting_review", "resolved", "escalated"
+  // Status flow: pending -> processing -> resolved/awaiting_review/escalated
+  // - resolved: auto-executed with ≥90% confidence
+  // - awaiting_review: executed with 70-89% confidence, human double-checks
+  // - escalated: <70% confidence, human decides first
+  status: text("status").notNull().default("pending"),
   customerId: text("customer_id")
     .notNull()
     .references(() => customers.id),

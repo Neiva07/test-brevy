@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "packageManager": "pnpm@8.15.5",
   "scripts": {
-    "dev": "docker compose up -d && next dev -p 3005 -H 127.0.0.1",
+    "dev": "next dev -p 3005 -H 127.0.0.1",
+    "dev:all": "docker compose up -d && concurrently -n web,worker -c blue,green \"pnpm dev\" \"pnpm worker\"",
+    "worker": "tsx scripts/worker.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -17,6 +19,7 @@
     "db:seed": "tsx scripts/seed.ts"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.2.9",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.1",
     "next": "16.1.1",
@@ -31,6 +34,7 @@
     "@types/pg": "^8.16.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^9.2.1",
     "drizzle-kit": "^0.31.8",
     "eslint": "^9",
     "eslint-config-next": "16.1.1",
