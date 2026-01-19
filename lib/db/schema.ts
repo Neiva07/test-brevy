@@ -10,12 +10,8 @@ import {
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
-// ============================================================================
-// Customers
-// ============================================================================
-
 export const customers = pgTable("customers", {
-  id: text("id").primaryKey(), // "cust_042"
+  id: text("id").primaryKey(),
   email: text("email").notNull(),
   name: text("name").notNull(),
   accountCreated: date("account_created").notNull(),
@@ -26,7 +22,7 @@ export const customers = pgTable("customers", {
   disputesFiled: integer("disputes_filed").notNull().default(0),
   disputesWon: integer("disputes_won").notNull().default(0),
   currentInstallmentPlans: integer("current_installment_plans").notNull().default(0),
-  riskScore: text("risk_score").notNull().default("low"), // "low", "medium", "high"
+  riskScore: text("risk_score").notNull().default("low"), // low | medium | high
   notes: text("notes"),
 });
 
@@ -34,10 +30,6 @@ export const customersRelations = relations(customers, ({ many }) => ({
   transactions: many(transactions),
   issues: many(issues),
 }));
-
-// ============================================================================
-// Transactions
-// ============================================================================
 
 export type InstallmentPlan = {
   totalInstallments: number;
@@ -63,14 +55,14 @@ export type Subscription = {
 };
 
 export const transactions = pgTable("transactions", {
-  id: text("id").primaryKey(), // "txn_5521"
+  id: text("id").primaryKey(),
   customerId: text("customer_id")
     .notNull()
     .references(() => customers.id),
   merchant: text("merchant").notNull(),
   amountCents: integer("amount_cents").notNull(),
   paymentMethod: text("payment_method").notNull(),
-  status: text("status").notNull(), // "failed", "completed", "active_installment"
+  status: text("status").notNull(), // failed | completed | active_installment
   failureReason: text("failure_reason"),
   isRecurring: boolean("is_recurring").notNull().default(false),
   installmentPlan: jsonb("installment_plan").$type<InstallmentPlan>(),
@@ -86,10 +78,6 @@ export const transactionsRelations = relations(transactions, ({ one, many }) => 
   }),
   issues: many(issues),
 }));
-
-// ============================================================================
-// Issues
-// ============================================================================
 
 export type DeclineMetadata = {
   errorCode: string;
@@ -119,13 +107,9 @@ export type IssueMetadata =
   | RefundRequestMetadata;
 
 export const issues = pgTable("issues", {
-  id: text("id").primaryKey(), // "iss_001"
-  type: text("type").notNull(), // "decline", "missed_installment", "dispute", "refund_request"
-  // Status flow: pending -> processing -> resolved/awaiting_review/escalated
-  // - resolved: auto-executed with ≥90% confidence
-  // - awaiting_review: executed with 70-89% confidence, human double-checks
-  // - escalated: <70% confidence, human decides first
-  status: text("status").notNull().default("pending"),
+  id: text("id").primaryKey(),
+  type: text("type").notNull(), // decline | missed_installment | dispute | refund_request
+  status: text("status").notNull().default("pending"), // pending | processing | resolved | awaiting_review | escalated
   customerId: text("customer_id")
     .notNull()
     .references(() => customers.id),
@@ -151,18 +135,14 @@ export const issuesRelations = relations(issues, ({ one, many }) => ({
   decisions: many(decisions),
 }));
 
-// ============================================================================
-// Status History
-// ============================================================================
-
 export const statusHistory = pgTable("status_history", {
   id: serial("id").primaryKey(),
   issueId: text("issue_id")
     .notNull()
     .references(() => issues.id),
-  fromStatus: text("from_status"), // nullable for initial
+  fromStatus: text("from_status"),
   toStatus: text("to_status").notNull(),
-  changedBy: text("changed_by").notNull(), // "system", "ai_agent", or user id
+  changedBy: text("changed_by").notNull(), // system | ai_agent | human | worker
   changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -173,20 +153,16 @@ export const statusHistoryRelations = relations(statusHistory, ({ one }) => ({
   }),
 }));
 
-// ============================================================================
-// Decisions
-// ============================================================================
-
 export const decisions = pgTable("decisions", {
   id: serial("id").primaryKey(),
   issueId: text("issue_id")
     .notNull()
     .references(() => issues.id),
-  decisionType: text("decision_type").notNull(), // "ai_recommendation", "human_review"
-  action: text("action").notNull(), // "auto_resolve", "human_review", "escalate"
-  confidence: integer("confidence"), // 0-100, nullable for human
+  decisionType: text("decision_type").notNull(), // ai_recommendation | human_review
+  action: text("action").notNull(),
+  confidence: integer("confidence"), // 0-100, null for human decisions
   reasoning: text("reasoning").notNull(),
-  humanAgrees: boolean("human_agrees"), // nullable, filled on human review
+  humanAgrees: boolean("human_agrees"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

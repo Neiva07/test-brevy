@@ -27,7 +27,6 @@ export async function POST(request: NextRequest) {
     const id = generateIssueId();
     const now = new Date();
 
-    // Insert issue
     const [issue] = await db
       .insert(issues)
       .values({
@@ -43,7 +42,6 @@ export async function POST(request: NextRequest) {
       })
       .returning();
 
-    // Insert initial status history
     await db.insert(statusHistory).values({
       issueId: id,
       fromStatus: null,
@@ -51,15 +49,11 @@ export async function POST(request: NextRequest) {
       changedBy: "system",
     });
 
-    // Enqueue for background processing
     const boss = await getQueueClient();
     await boss.send(
       QUEUES.PROCESS_ISSUE,
       { issueId: id },
-      {
-        ...DEFAULT_JOB_OPTIONS,
-        singletonKey: id, // Idempotency: same issue can't be queued twice
-      }
+      { ...DEFAULT_JOB_OPTIONS, singletonKey: id }
     );
 
     return Response.json(issue, { status: 201 });
@@ -91,7 +85,6 @@ export async function GET(request: NextRequest) {
 
     const { status, type } = parsed.data;
 
-    // Build conditions
     const conditions = [];
     if (status) {
       conditions.push(eq(issues.status, status));

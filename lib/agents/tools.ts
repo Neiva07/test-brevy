@@ -2,7 +2,6 @@ import { db } from "@/lib/db";
 import { customers, transactions, issues } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 
-// Tool definitions for the Agent SDK
 export const toolDefinitions = [
   {
     name: "get_customer_profile",
@@ -89,7 +88,6 @@ export const toolDefinitions = [
   },
 ];
 
-// Tool result types
 export type CustomerProfileResult = {
   name: string;
   accountAgeDays: number;
@@ -142,7 +140,6 @@ export type RefundEligibilityResult = {
   canAutoRefund: boolean;
 };
 
-// Tool implementations
 export async function executeGetCustomerProfile(
   customerId: string
 ): Promise<CustomerProfileResult> {
@@ -244,7 +241,6 @@ export async function executeGetPaymentRetryInfo(
 
   let attemptsMade = 0;
 
-  // Get retry count from issue metadata if provided
   if (issueId) {
     const issue = await db.query.issues.findFirst({
       where: eq(issues.id, issueId),
@@ -341,7 +337,6 @@ export async function executeCheckRefundEligibility(
   };
 }
 
-// Tool executor - routes tool calls to implementations
 export async function executeTool(
   toolName: string,
   input: Record<string, unknown>

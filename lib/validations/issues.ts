@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-// Metadata schemas per issue type
 const declineMetadataSchema = z.object({
   errorCode: z.string(),
   autoRetryCount: z.number().int().optional(),
@@ -22,7 +21,6 @@ const refundRequestMetadataSchema = z.object({
   daysSincePurchase: z.number().int().nonnegative(),
 });
 
-// Create issue request schema with discriminated union
 export const createIssueSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("decline"),
@@ -56,7 +54,6 @@ export const createIssueSchema = z.discriminatedUnion("type", [
 
 export type CreateIssueInput = z.infer<typeof createIssueSchema>;
 
-// Query params for listing issues
 export const listIssuesQuerySchema = z.object({
   status: z
     .enum(["pending", "processing", "awaiting_review", "resolved", "escalated"])
@@ -68,7 +65,6 @@ export const listIssuesQuerySchema = z.object({
 
 export type ListIssuesQuery = z.infer<typeof listIssuesQuerySchema>;
 
-// Valid actions for human review
 const agentActionSchema = z.enum([
   "refund",
   "deny",
@@ -78,7 +74,6 @@ const agentActionSchema = z.enum([
   "pause_plan",
 ]);
 
-// Review schema for "awaiting_review" status (action was already executed)
 export const reviewAwaitingSchema = z
   .object({
     approved: z.boolean(),
@@ -87,7 +82,6 @@ export const reviewAwaitingSchema = z
   })
   .refine(
     (data) => {
-      // If not approved, correctAction and reasoning are required
       if (!data.approved) {
         return data.correctAction !== undefined && data.reasoning !== undefined;
       }
@@ -101,7 +95,6 @@ export const reviewAwaitingSchema = z
 
 export type ReviewAwaitingInput = z.infer<typeof reviewAwaitingSchema>;
 
-// Review schema for "escalated" status (no action taken yet)
 export const reviewEscalatedSchema = z.object({
   action: agentActionSchema,
   reasoning: z.string().optional(),
@@ -109,7 +102,6 @@ export const reviewEscalatedSchema = z.object({
 
 export type ReviewEscalatedInput = z.infer<typeof reviewEscalatedSchema>;
 
-// Combined review schema (discriminated by what the frontend sends)
 export const reviewIssueSchema = z.union([
   reviewAwaitingSchema,
   reviewEscalatedSchema,

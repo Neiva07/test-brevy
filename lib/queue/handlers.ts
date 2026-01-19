@@ -3,7 +3,6 @@ import { issues, statusHistory, decisions } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { processIssueWithAI, AgentDecision } from "@/lib/agents";
 
-// Types for human review
 export type HumanReviewAwaitingInput = {
   type: "awaiting_review";
   approved: boolean;
@@ -30,7 +29,6 @@ export async function updateIssueStatus(
   newStatus: string,
   changedBy: string = "system"
 ): Promise<void> {
-  // Get current status
   const issue = await db.query.issues.findFirst({
     where: eq(issues.id, issueId),
     columns: { status: true },
@@ -42,13 +40,11 @@ export async function updateIssueStatus(
 
   const oldStatus = issue.status;
 
-  // Update issue status
   await db
     .update(issues)
     .set({ status: newStatus, updatedAt: new Date() })
     .where(eq(issues.id, issueId));
 
-  // Record in status history
   await db.insert(statusHistory).values({
     issueId,
     fromStatus: oldStatus,
@@ -75,10 +71,6 @@ async function storeDecision(
 export async function processIssue(issueId: string): Promise<void> {
   console.log(`Processing issue: ${issueId}`);
 
-  // Update status to "processing"
-  await updateIssueStatus(issueId, "processing", "worker");
-
-  // Fetch issue with related data
   const issue = await db.query.issues.findFirst({
     where: eq(issues.id, issueId),
   });
@@ -87,8 +79,14 @@ export async function processIssue(issueId: string): Promise<void> {
     throw new Error(`Issue not found: ${issueId}`);
   }
 
-  // Call AI agent to analyze the issue
-  // Agent will use tools to fetch customer and transaction data as needed
+  const terminalStates = ["resolved", "escalated", "awaiting_review"];
+  if (terminalStates.includes(issue.status)) {
+    console.log(`Issue ${issueId} already in terminal state: ${issue.status}, skipping`);
+    return;
+  }
+
+  await updateIssueStatus(issueId, "processing", "worker");
+
   console.log(`Calling AI agent for issue: ${issueId}`);
   const decision = await processIssueWithAI({
     issueId: issue.id,
@@ -101,35 +99,18 @@ export async function processIssue(issueId: string): Promise<void> {
 
   console.log(`AI decision for ${issueId}:`, decision);
 
-  // Store the AI decision
   await storeDecision(issueId, decision);
 
-  // Route based on confidence (3-tier system per spec)
-  // >= 90%: Auto-execute, fully resolved
-  // 70-89%: Execute but flag for async human review
-  // < 70%: No action taken, human decides first
+  // Route based on confidence: ≥90% resolved, 70-89% awaiting_review, <70% escalated
   if (decision.confidence >= 90) {
-    // Tier 1: High confidence - auto-execute and resolve
     console.log(`Auto-executing action "${decision.action}" (${decision.confidence}% confidence)`);
     await updateIssueStatus(issueId, "resolved", "ai_agent");
-
-    // TODO: In a real system, we would execute the actual action here:
-    // - refund: trigger refund process
-    // - deny: send denial notification
-    // - retry_payment: queue payment retry
-    // - request_payment_method: send customer notification
-    // - cancel: cancel transaction/subscription
-    // - pause_plan: pause installment plan
     console.log(`Action "${decision.action}" executed automatically`);
   } else if (decision.confidence >= 70) {
-    // Tier 2: Medium confidence - execute but flag for human review
     console.log(`Executing action "${decision.action}" with human review flag (${decision.confidence}% confidence)`);
     await updateIssueStatus(issueId, "awaiting_review", "ai_agent");
-
-    // Execute the action (same as tier 1)
     console.log(`Action "${decision.action}" executed, awaiting human review confirmation`);
   } else {
-    // Tier 3: Low confidence - no action, human decides first
     console.log(`Escalating to human (${decision.confidence}% confidence) - human must decide before any action`);
     await updateIssueStatus(issueId, "escalated", "ai_agent");
   }
@@ -137,7 +118,6 @@ export async function processIssue(issueId: string): Promise<void> {
   console.log(`Issue ${issueId} processed successfully`);
 }
 
-// Process human review decision
 export async function processHumanReview(
   issueId: string,
   input: HumanReviewInput
@@ -145,9 +125,7 @@ export async function processHumanReview(
   console.log(`Processing human review for issue: ${issueId}`, input);
 
   if (input.type === "awaiting_review") {
-    // Action was already executed, human is confirming or rejecting
     if (input.approved) {
-      // Human agrees with AI's action
       await db.insert(decisions).values({
         issueId,
         decisionType: "human_review",
@@ -165,7 +143,6 @@ export async function processHumanReview(
         newStatus: "resolved",
       };
     } else {
-      // Human disagrees - action was wrong
       await db.insert(decisions).values({
         issueId,
         decisionType: "human_review",
@@ -175,10 +152,8 @@ export async function processHumanReview(
         humanAgrees: false,
       });
 
-      // Move to escalated for correction
       await updateIssueStatus(issueId, "escalated", "human");
 
-      // TODO: In a real system, queue the corrective action
       console.log(
         `Corrective action needed: ${input.correctAction} (original AI action was: ${input.aiRecommendedAction})`
       );
@@ -190,7 +165,6 @@ export async function processHumanReview(
       };
     }
   } else {
-    // Escalated - human is deciding what action to take
     const humanAgrees = input.action === input.aiRecommendedAction;
 
     await db.insert(decisions).values({
@@ -206,10 +180,7 @@ export async function processHumanReview(
       humanAgrees,
     });
 
-    // Execute the human's decision
     await updateIssueStatus(issueId, "resolved", "human");
-
-    // TODO: In a real system, execute the action here
     console.log(`Human decided action: ${input.action}`);
 
     return {

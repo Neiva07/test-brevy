@@ -15,7 +15,6 @@ export async function POST(request: Request, { params }: Params) {
     const { id } = await params;
     const body = await request.json();
 
-    // Get the issue
     const issue = await db.query.issues.findFirst({
       where: eq(issues.id, id),
     });
@@ -24,7 +23,6 @@ export async function POST(request: Request, { params }: Params) {
       return Response.json({ error: "Issue not found" }, { status: 404 });
     }
 
-    // Check if issue is in a reviewable state
     if (issue.status !== "awaiting_review" && issue.status !== "escalated") {
       return Response.json(
         {
@@ -34,15 +32,12 @@ export async function POST(request: Request, { params }: Params) {
       );
     }
 
-    // Get the AI recommendation for this issue
     const aiDecision = await db.query.decisions.findFirst({
       where: eq(decisions.issueId, id),
       orderBy: (decisions, { desc }) => [desc(decisions.createdAt)],
     });
 
-    // Validate based on current status
     if (issue.status === "awaiting_review") {
-      // Action was already executed, human is approving/rejecting
       const parsed = reviewAwaitingSchema.safeParse(body);
       if (!parsed.success) {
         return Response.json(
@@ -61,7 +56,6 @@ export async function POST(request: Request, { params }: Params) {
 
       return Response.json(result);
     } else {
-      // Escalated - no action taken, human is deciding
       const parsed = reviewEscalatedSchema.safeParse(body);
       if (!parsed.success) {
         return Response.json(

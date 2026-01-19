@@ -19,7 +19,6 @@ export interface ProcessIssueInput {
   metadata: Record<string, unknown>;
 }
 
-// Create MCP server with our custom tools
 function createIssueResolutionMcpServer() {
   return createSdkMcpServer({
     name: "issue-resolution-tools",
@@ -116,11 +115,8 @@ export async function processIssueWithAI(
   });
 
   let responseText = "";
-
-  // Create the MCP server with our tools
   const mcpServer = createIssueResolutionMcpServer();
 
-  // Use the Agent SDK to query Claude with tools via MCP
   for await (const message of query({
     prompt,
     options: {
@@ -128,12 +124,11 @@ export async function processIssueWithAI(
       mcpServers: {
         "issue-resolution-tools": mcpServer,
       },
-      maxTurns: 10, // Allow multiple turns for tool use
+      maxTurns: 10,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
     },
   })) {
-    // Collect the assistant's text response
     if (message.type === "assistant" && message.message?.content) {
       for (const block of message.message.content) {
         if ("text" in block) {
@@ -142,19 +137,16 @@ export async function processIssueWithAI(
       }
     }
 
-    // Log tool progress for debugging
     if (message.type === "tool_progress") {
       console.log(`Tool in progress: ${message.tool_name}`);
     }
   }
 
-  // Parse the JSON response
   const decision = parseAgentResponse(responseText);
   return decision;
 }
 
 function parseAgentResponse(text: string): AgentDecision {
-  // Try to extract JSON from the response (may be in code block)
   const jsonMatch =
     text.match(/```json\s*([\s\S]*?)\s*```/) || text.match(/\{[\s\S]*\}/);
 
@@ -173,7 +165,6 @@ function parseAgentResponse(text: string): AgentDecision {
   try {
     const parsed = JSON.parse(jsonString);
 
-    // Validate the response structure
     const validActions = [
       "refund",
       "deny",

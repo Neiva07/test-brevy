@@ -9,7 +9,6 @@ export async function GET(request: Request, { params }: Params) {
   try {
     const { id } = await params;
 
-    // Get issue with relations
     const issue = await db.query.issues.findFirst({
       where: eq(issues.id, id),
     });

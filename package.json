@@ -16,7 +16,10 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:seed": "tsx scripts/seed.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "demo": "tsx scripts/submit-issues.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.9",
@@ -30,7 +33,7 @@
     "zod": "^4.3.5"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^20.19.29",
     "@types/pg": "^8.16.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -39,6 +42,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.1",
     "tsx": "^4.21.0",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.0.17"
   }
 }

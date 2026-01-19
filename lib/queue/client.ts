@@ -3,7 +3,6 @@ import { PgBoss, SendOptions } from "pg-boss";
 let boss: PgBoss | null = null;
 let started = false;
 
-// Queue names - defined first so they can be used in getQueueClient
 export const QUEUES = {
   PROCESS_ISSUE: "process-issue",
 } as const;
@@ -46,9 +45,8 @@ export async function stopQueue(): Promise<void> {
   }
 }
 
-// Job options with retry configuration
 export const DEFAULT_JOB_OPTIONS: SendOptions = {
   retryLimit: 3,
-  retryDelay: 30, // 30 seconds
-  retryBackoff: true, // exponential backoff
+  retryDelay: 30,
+  retryBackoff: true,
 };
